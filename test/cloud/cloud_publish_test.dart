@@ -5,11 +5,19 @@ import 'dart:typed_data';
 
 import 'package:appstudio/cloud/cloud_publish.dart';
 import 'package:appstudio/cloud/pty_process.dart';
+import 'package:appstudio/session/project_session.dart';
+import 'package:appstudio/toolchain/tool_probe.dart';
+import 'package:appstudio/toolchain/tool_status.dart';
+import 'package:appstudio/toolchain/toolchain.dart';
+import 'package:appstudio/toolchain/toolchain_controller.dart';
+import 'package:appstudio/toolchain/toolchain_paths.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm/xterm.dart';
 
 import '../support/fake_runner.dart';
+import '../support/toolchain_support.dart';
 
 /// A CLI in a PTY, scripted by the test.
 class FakePty implements PtyProcess {
@@ -140,9 +148,8 @@ void main() {
   test(
     'exit 0 succeeds, with links from the project id in scloud.yaml',
     () async {
-      await File(
-        p.join(serverDir.path, 'scloud.yaml'),
-      ).writeAsString('project:\n  projectId: "my-app"\n');
+      await File(p.join(serverDir.path, 'scloud.yaml'))
+          .writeAsString('project:\n  projectId: "my-app"\n');
       final pty = FakePty();
       final (run, started) = runWith(pty);
       run.start();
@@ -311,15 +318,14 @@ void main() {
     final ptys = [FakePty(), FakePty()];
     final run = CloudPublishRun(
       resolveCommand: () async => command(),
-      startPty:
-          ({
-            required executable,
-            required arguments,
-            required workingDirectory,
-            required environment,
-            required columns,
-            required rows,
-          }) async => ptys[attempt++],
+      startPty: ({
+        required executable,
+        required arguments,
+        required workingDirectory,
+        required environment,
+        required columns,
+        required rows,
+      }) async => ptys[attempt++],
     );
     addTearDown(run.dispose);
 
@@ -344,18 +350,81 @@ void main() {
     expect(run.phase, CloudPublishPhase.succeeded);
   });
 
+  group('CloudPublishController', () {
+    late Directory root;
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      root = await FakeRunner.createProject();
+    });
+
+    tearDown(() async {
+      await root.delete(recursive: true);
+    });
+
+    test('names App Studio to the CLI as the referrer', () async {
+      final manifest = await loadTestManifest();
+      final toolchains = ToolchainController(
+        initial: Toolchain(
+          ToolchainInventory(
+            manifest: manifest,
+            tools: {
+              ToolId.serverpodCli: ToolStatus(
+                spec: manifest[ToolId.serverpodCli]!,
+                candidates: const [
+                  ToolCandidate(
+                    id: ToolId.serverpodCli,
+                    source: ToolSource.host,
+                    fitness: ToolFitness.satisfied,
+                    executable: '/fake/serverpod',
+                  ),
+                ],
+              ),
+            },
+          ),
+        ),
+        manifest: manifest,
+        paths: ToolchainPaths.resolve(),
+        probeSandbox: ProbeSandbox.empty,
+      );
+      final session = ProjectSession();
+      await session.openPath(root.path);
+      final started = Completer<Map<String, String>>();
+      final controller = CloudPublishController(
+        toolchains: toolchains,
+        session: session,
+        startPty:
+            ({
+              required executable,
+              required arguments,
+              required workingDirectory,
+              required environment,
+              required columns,
+              required rows,
+            }) async {
+              started.complete(environment);
+              return FakePty();
+            },
+      );
+      addTearDown(controller.dispose);
+
+      controller.start();
+
+      expect((await started.future)['SERVERPOD_CLOUD_REFERRER'], 'appStudio');
+      await controller.stop();
+    });
+  });
+
   group('readCloudProjectId', () {
     test('reads scloud.yaml', () async {
-      await File(
-        p.join(serverDir.path, 'scloud.yaml'),
-      ).writeAsString('project:\n  projectId: abc-def\n');
+      await File(p.join(serverDir.path, 'scloud.yaml'))
+          .writeAsString('project:\n  projectId: abc-def\n');
       expect(await readCloudProjectId(serverDir.path), 'abc-def');
     });
 
     test('reads scloud.json', () async {
-      await File(
-        p.join(serverDir.path, 'scloud.json'),
-      ).writeAsString('{"project": {"projectId": "from-json"}}');
+      await File(p.join(serverDir.path, 'scloud.json'))
+          .writeAsString('{"project": {"projectId": "from-json"}}');
       expect(await readCloudProjectId(serverDir.path), 'from-json');
     });
 

@@ -33,6 +33,15 @@ const kCloudLaunchArguments = ['cloud', 'launch'];
 /// How the command is shown above its output, as a terminal would echo it.
 const kCloudLaunchDisplayCommand = 'serverpod cloud launch';
 
+/// What Publish to Cloud adds to the CLI's environment.
+///
+/// `SERVERPOD_CLOUD_REFERRER` names App Studio as the app that sent the user,
+/// so that Serverpod Cloud can record where a sign-up or sign-in started when
+/// `launch` opens the browser to log in. The `serverpod` CLI passes its
+/// environment on to `scloud`, and a `scloud` that predates the variable
+/// ignores it.
+const kCloudLaunchEnvironment = {'SERVERPOD_CLOUD_REFERRER': 'appStudio'};
+
 /// Where a publish run stands.
 enum CloudPublishPhase {
   /// The CLI is running — or being looked up and started.
@@ -273,9 +282,8 @@ class CloudPublishRun extends ChangeNotifier implements CloudPublishView {
       // type, and a keystroke sent before `onOutput` is set is simply lost.
       // Chunked, so a multi-byte character split across two reads still
       // decodes.
-      final decoded = const Utf8Decoder(
-        allowMalformed: true,
-      ).startChunkedConversion(_TerminalSink(terminal));
+      final decoded = const Utf8Decoder(allowMalformed: true)
+          .startChunkedConversion(_TerminalSink(terminal));
       _output = pty.output.listen(decoded.add);
       terminal.onOutput = (data) => _pty?.write(utf8.encode(data));
       terminal.onResize = (width, height, _, _) =>
@@ -464,7 +472,10 @@ class CloudPublishController implements CloudPublisher {
       executable: command.executable,
       arguments: command.arguments,
       serverDirectory: serverDir,
-      environment: toolchain.processEnvironment(),
+      environment: {
+        ...toolchain.processEnvironment(),
+        ...kCloudLaunchEnvironment,
+      },
     );
   }
 
