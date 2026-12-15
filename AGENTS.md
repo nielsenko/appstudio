@@ -677,6 +677,11 @@ the dialog and `ui/terminal/interactive_terminal_view.dart` the terminal.
 - **Through `serverpod cloud`, not `scloud`.** The Serverpod CLI installs
   `scloud` when it is missing and reruns it after a self-update (exit codes 69
   and 75); calling `scloud` directly would mean reproducing that.
+- **App Studio names itself as the referrer.** `kCloudLaunchEnvironment` sets
+  `SERVERPOD_CLOUD_REFERRER=appStudio`, which `serverpod` passes on to
+  `scloud`. When `launch` opens the browser to sign in or sign up, the link
+  carries it, and Serverpod Cloud records that the user came from App Studio.
+  A `scloud` that predates the variable ignores it.
 - **The working directory is the server package and no path is passed.**
   `launch` looks there first and keeps `scloud.yaml` there, and a path argument
   is the one thing a Windows batch launcher could refuse (`resolveToolCommand`).
