@@ -1,0 +1,88 @@
+# Throwaway, never for main. Builds the Intel app on macos-15-intel with the
+# steps of release.yml's macos job, minus signing, notarization and upload.
+# Then it runs publish_dist.sh's gates in dry-run mode. It needs no secrets.
+name: Intel build test
+
+on:
+  push:
+    branches: ['ci-test/intel-build']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: macos x86_64 (unsigned build, dry-run publish)
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The runner's architecture
+        run: |
+          [[ "$(uname -m)" == x86_64 ]] || { echo "::error::runner is $(uname -m), not x86_64"; exit 1; }
+          sw_vers; xcodebuild -version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+
+      - name: Dependencies and CEF
+        run: |
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          flutter pub get
+          bash packages/webview_cef/macos/scripts/download_cef.sh
+          (cd macos && pod install)
+
+      # What `make build_debug` runs.
+      - name: Build, unsigned
+        run: SIGN_IDENTITY="" NOTARIZE=0 ./tool/distribute_macos.sh
+
+      # Unsigned, so a copy fetched with a browser is quarantined and reads as
+      # damaged until `xattr -cr` clears it. `gh run download` sets no
+      # quarantine. The zip is stored as is, since it is compressed already.
+      - name: Keep the unsigned build
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-unsigned-test-build-x86_64
+          path: dist/macos/*.zip
+          retention-days: 7
+          compression-level: 0
+
+      # release.yml's upload step with --dry-run. An unsigned build carries no
+      # notarization ticket, hence --allow-unnotarized.
+      - name: The upload gates, uploading nothing
+        run: |
+          ./tool/publish_dist.sh --bucket=serverpod-appstudio-toolchain \
+            --arch=x86_64 --dry-run --allow-unnotarized
+
+      - name: Summary
+        if: always()
+        run: |
+          set +e
+          app="build/macos/Build/Products/Release/App Studio.app"
+          plist="$app/Contents/Info.plist"
+          print() { /usr/libexec/PlistBuddy -c "Print :$1" "$plist" 2>/dev/null; }
+          {
+            echo "### Intel build test"
+            echo
+            echo '```'
+            sw_vers
+            xcodebuild -version
+            echo
+            if [[ -f "$plist" ]]; then
+              echo "architectures          $(lipo -archs "$app/Contents/MacOS/App Studio")"
+              echo "version                $(print CFBundleShortVersionString) build $(print CFBundleVersion)"
+              echo "SUFeedURL              $(print SUFeedURL)"
+              echo "AppStudioIntelFeedURL  $(print AppStudioIntelFeedURL)"
+              echo "app size               $(du -sh "$app" | cut -f1)"
+            else
+              echo "No app was built."
+            fi
+            ls -lh dist/macos/*.zip 2>/dev/null
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit 0
